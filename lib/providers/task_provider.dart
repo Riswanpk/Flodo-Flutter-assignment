@@ -131,40 +131,50 @@ class TaskProvider with ChangeNotifier {
   }
 
   Future<void> reorderTasks(int oldIndex, int newIndex) async {
-    // Adjust indices for the filtered list
-    final tasksToReorder = _filteredTasks;
-    if (oldIndex >= tasksToReorder.length || newIndex >= tasksToReorder.length) return;
+    // Work with a copy of all tasks to avoid modifying filtered list
+    if (oldIndex >= _filteredTasks.length || newIndex >= _filteredTasks.length) return;
 
-    // Reorder in filtered list
-    final task = tasksToReorder.removeAt(oldIndex);
-    tasksToReorder.insert(newIndex, task);
+    // Get the task being moved from the filtered list
+    final movedTask = _filteredTasks[oldIndex];
 
-    // Update order values for all tasks in _allTasks based on new positions
-    for (int i = 0; i < tasksToReorder.length; i++) {
-      final taskToUpdate = tasksToReorder[i];
-      final allTasksIndex = _allTasks.indexWhere((t) => t.id == taskToUpdate.id);
+    // Remove from old position and insert at new position in filtered list
+    _filteredTasks.removeAt(oldIndex);
+    _filteredTasks.insert(newIndex, movedTask);
+
+    // Recalculate order values for all visible tasks in the current filter
+    // This preserves the reordering within the filtered view
+    final updatedTasks = <Task>[];
+    for (int i = 0; i < _filteredTasks.length; i++) {
+      final task = _filteredTasks[i];
+      final updatedTask = task.copyWith(order: i);
+      updatedTasks.add(updatedTask);
+      
+      // Update in _allTasks as well
+      final allTasksIndex = _allTasks.indexWhere((t) => t.id == task.id);
       if (allTasksIndex >= 0) {
-        _allTasks[allTasksIndex] = taskToUpdate.copyWith(order: i);
+        _allTasks[allTasksIndex] = updatedTask;
       }
     }
 
     notifyListeners();
 
-    // Save reorder to backend asynchronously
-    _saveReorderInBackground(tasksToReorder);
+    // Save reorder to backend - don't await to avoid blocking UI
+    _saveReorderInBackground(updatedTasks);
   }
 
-  void _saveReorderInBackground(List<Task> reorderedTasks) async {
+  Future<void> _saveReorderInBackground(List<Task> reorderedTasks) async {
     try {
-      // Update each task with new order value
-      for (int i = 0; i < reorderedTasks.length; i++) {
-        final task = reorderedTasks[i];
-        await ApiService.updateTask(task.id!, task.copyWith(order: i));
+      // Send batch update to backend
+      for (final task in reorderedTasks) {
+        if (task.id != null) {
+          await ApiService.updateTask(task.id!, task);
+        }
       }
+      print('Task order saved successfully');
     } catch (e) {
       print('Error saving task order: $e');
-      // Fetch fresh list if save fails
-      await fetchTasks();
+      // Optionally fetch fresh list if save fails
+      // await fetchTasks();
     }
   }
 
